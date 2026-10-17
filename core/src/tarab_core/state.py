@@ -19,7 +19,11 @@ CREATE TABLE IF NOT EXISTS tracks (          -- what's in the HQ folder, and how
     note       TEXT,
     length     REAL,
     source     TEXT,                         -- soulseek user it came from
-    added_at   REAL NOT NULL
+    added_at   REAL NOT NULL,
+    bpm        REAL,                         -- from the file's tags (BPM / TBPM)
+    musical_key TEXT,                        -- from the tags (initialkey / TKEY), e.g. "11B" or "Am"
+    release    TEXT,                         -- album tag
+    meta_at    REAL                          -- when the tags were last read (NULL: not yet)
 );
 CREATE TABLE IF NOT EXISTS flaky_peers (     -- stalled, refused or too slow: tried last, never skipped
     username   TEXT PRIMARY KEY,
@@ -56,6 +60,10 @@ class State:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            have = {r[1] for r in self._db.execute("PRAGMA table_info(tracks)")}
+            for col, typ in (("bpm", "REAL"), ("musical_key", "TEXT"), ("release", "TEXT"), ("meta_at", "REAL")):
+                if col not in have:   # databases from before these columns existed
+                    self._db.execute(f"ALTER TABLE tracks ADD COLUMN {col} {typ}")
 
     def _exec(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
         with self._lock:
@@ -70,12 +78,29 @@ class State:
         return rows[0] if rows else None
 
     def put_track(self, key: str, artist: str, title: str, path: Path, tier: int, verdict: str, note: str,
-                  length: float, source: str) -> None:
-        self._exec("INSERT OR REPLACE INTO tracks VALUES (?,?,?,?,?,?,?,?,?,?)",
-                   (key, artist, title, str(path), int(tier), verdict, note, length, source, time.time()))
+                  length: float, source: str, meta: dict | None = None) -> None:
+        """`meta`: {"bpm", "key", "release"} read from the file's tags; None leaves them to be read later."""
+        meta = meta or {}
+        self._exec("INSERT OR REPLACE INTO tracks (key, artist, title, path, tier, verdict, note, length, source, "
+                   "added_at, bpm, musical_key, release, meta_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (key, artist, title, str(path), int(tier), verdict, note, length, source, time.time(),
+                    meta.get("bpm"), meta.get("key"), meta.get("release"), time.time() if meta else None))
+
+    def set_meta(self, key: str, meta: dict) -> None:
+        self._exec("UPDATE tracks SET bpm = ?, musical_key = ?, release = ?, meta_at = ? WHERE key = ?",
+                   (meta.get("bpm"), meta.get("key"), meta.get("release"), time.time(), key))
 
     def tracks(self) -> list[sqlite3.Row]:
         return self._exec("SELECT * FROM tracks ORDER BY added_at DESC")
+
+    def tracks_without_meta(self) -> list[sqlite3.Row]:
+        return self._exec("SELECT * FROM tracks WHERE meta_at IS NULL")
+
+    def tracks_by_keys(self, keys: list[str]) -> list[sqlite3.Row]:
+        if not keys:
+            return []
+        marks = ",".join("?" * len(keys))
+        return self._exec(f"SELECT * FROM tracks WHERE key IN ({marks})", tuple(keys))
 
     # peers
     def flaky(self) -> set[str]:

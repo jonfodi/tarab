@@ -12,7 +12,7 @@
   "app": {
     "windows": [{ "title": "tarab", "width": 1100, "height": 760, "minWidth": 760, "minHeight": 520 }],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'"
     }
   },
   "bundle": {

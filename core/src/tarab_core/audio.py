@@ -63,6 +63,15 @@ def tags(path: Path) -> dict[str, str]:
     return {k.lower(): v for k, v in raw.items()}
 
 
+def meta(path: Path) -> dict:
+    """BPM, musical key and release from the file's tags, for the library table. Missing tags stay None."""
+    t = tags(path)
+    bpm = _num(t.get("bpm") or t.get("tbpm") or t.get("tempo") or "")
+    key = (t.get("initialkey") or t.get("tkey") or t.get("key") or "").strip() or None
+    release = (t.get("album") or "").strip() or None
+    return {"bpm": round(bpm) if bpm and 40 <= bpm <= 300 else None, "key": key, "release": release}
+
+
 def has_cover(path: Path) -> bool:
     return bool(ffprobe(path, "-select_streams", "v", "-show_entries", "stream=index", "-of", "csv=p=0").strip())
 

@@ -97,3 +97,46 @@ def test_events_stream(api):
     call("POST", "/get", {"text": "Leod - Untitled 09"})
     t.join(5)
     assert any(m["kind"] == "event" and m["event"]["kind"] == "start" for m in got)
+
+
+def test_get_params_suggest_and_links(api, monkeypatch):
+    call, app, _ = api
+    from tarab_core import links, suggest
+    monkeypatch.setattr(suggest, "suggest", lambda q, in_library: {"artists": [], "releases": [],
+                                                                    "tracks": [{"query": q}]})
+    assert call("GET", "/suggest?q=moody")[1]["tracks"] == [{"query": "moody"}]
+    monkeypatch.setattr(links, "describe", lambda u: {"service": "spotify", "kind": "playlist", "url": u, "tracks": 2})
+    body = call("GET", "/suggest?q=https%3A%2F%2Fopen.spotify.com%2Fplaylist%2Fabc")[1]
+    assert body["link"]["service"] == "spotify" and body["tracks"] == []
+    from tarab_core.sources import AlbumTrack, Release
+    rel = Release("various", "pl", "Spotify", "https://open.spotify.com/playlist/abc",
+                  [AlbumTrack("Can You Feel It", 321, None, "Mr. Fingers")])
+    monkeypatch.setattr(links, "resolve", lambda u: rel)
+    status, body = call("POST", "/get", {"url": "https://open.spotify.com/playlist/abc"})
+    assert status == 200 and body["jobs"][0]["query"] == "Mr. Fingers - Can You Feel It"
+    monkeypatch.setattr(links, "resolve", lambda u: None)
+    assert call("POST", "/get", {"url": "https://open.spotify.com/playlist/zzz"})[0] == 422
+
+
+def test_playlists_routes(api, tmp_path):
+    call, app, _ = api
+    app.settings.playlists_dir = str(tmp_path / "pl")
+    app.settings.hq_dir = str(tmp_path / "HQ")
+    (tmp_path / "HQ").mkdir()
+    f = tmp_path / "HQ" / "Moodymann - Shades of Jae.flac"
+    f.write_bytes(b"x" * 100)
+    app.state.put_track("moodymann|shadesofjae", "Moodymann", "Shades of Jae", f, 3, "ok", "", 370.0, "peer",
+                        meta={"bpm": 121, "key": "5A", "release": "Silentintroduction"})
+    assert call("GET", "/playlists")[1]["playlists"] == []
+    status, d = call("POST", "/playlists", {"name": "sunday warmup"})
+    assert status == 200 and d["synced"] is None
+    assert call("POST", "/playlists", {"name": "sunday warmup"})[0] == 409
+    assert call("POST", "/playlists", {"name": ""})[0] == 400
+    d = call("POST", "/playlists/add", {"name": "sunday warmup", "keys": ["moodymann|shadesofjae", "nope"]})[1]
+    assert d["count"] == 1
+    tracks = call("GET", "/playlists/tracks?name=sunday%20warmup")[1]["tracks"]
+    assert tracks[0]["bpm"] == 121 and tracks[0]["musical_key"] == "5A"
+    lib = call("GET", "/library")[1]["tracks"][0]
+    assert (lib["bpm"], lib["musical_key"], lib["release"]) == (121, "5A", "Silentintroduction")
+    assert call("POST", "/playlists/rename", {"name": "sunday warmup", "new_name": "sunday"})[1]["name"] == "sunday"
+    assert call("POST", "/playlists/sync", {"name": "sunday"})[0] == 404   # no USB set

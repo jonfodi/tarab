@@ -318,7 +318,7 @@ class Fetcher:
     def _file(self, q: Query, got: _Got, replace: Path | None, opts: Options, how: str = "") -> Result:
         dest = library.file_into_hq(got.path, q, self.s.hq, self.s.downloads, replace=replace)
         self.state.put_track(q.key, q.artist, q.title, dest, got.tier, got.verdict.value, got.note,
-                             audio.duration(dest), got.cand.username)
+                             audio.duration(dest), got.cand.username, meta=audio.meta(dest))
         if opts.make_lq if opts.make_lq is not None else self.s.make_lq:
             lq, note = library.export_lq(dest, self.s.lq)
             self._emit(q, "lq", f"LQ: {lq.name} ({note})", path=str(lq))

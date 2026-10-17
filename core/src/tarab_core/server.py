@@ -20,12 +20,13 @@ import traceback
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-from . import __version__, audio, daemon, library, sources
+from . import __version__, audio, daemon, library, links, sources, suggest
 from .config import Settings
 from .events import Event
 from .fetcher import Fetcher, Options, Status
+from .playlists import Playlists
 from .slskd import Slskd
 from .state import State
 from .text import Query, parse_list
@@ -135,6 +136,20 @@ class App:
         self._wish_stop = threading.Event()
         self.slskd_paused = False   # the user stopped slskd on purpose: don't revive it
         threading.Thread(target=self._wishlist_loop, daemon=True, name="wishlist").start()
+        threading.Thread(target=self._read_tags, daemon=True, name="tags").start()
+
+    @property
+    def playlists(self) -> Playlists:
+        return Playlists(self.settings.playlists, self.settings.usb)
+
+    def _read_tags(self) -> None:
+        """Fill bpm / key / release for tracks indexed before those columns existed (one ffprobe each)."""
+        rows = self.state.tracks_without_meta()
+        for r in rows:
+            if Path(r["path"]).exists():
+                self.state.set_meta(r["key"], audio.meta(Path(r["path"])))
+        if rows:
+            self.hub.publish("library", {"message": "tags read"})
 
     def supervise(self, every: float = 5) -> None:
         """Keep slskd running while the app is open: covers crashes and a previous instance still shutting
@@ -267,7 +282,7 @@ def post_get(app: App, body: dict) -> dict:
     opts = Options(upgrade=bool(body.get("upgrade")), allow_low=bool(body.get("allow_low")),
                    make_lq=body.get("make_lq"))
     if url := body.get("url"):
-        rel = sources.bandcamp_release(url)
+        rel = links.resolve(url)
         if not rel:
             raise HTTPError(422, "couldn't read a tracklist from that link")
         return {"release": _rel(rel), "jobs": app.jobs.add(rel.queries(), opts, f"{rel.artist} - {rel.title}", rel.url)}
@@ -288,7 +303,19 @@ def post_get(app: App, body: dict) -> dict:
 
 def _rel(rel) -> dict:
     return {"artist": rel.artist, "title": rel.title, "source": rel.source, "url": rel.url,
-            "tracks": [{"title": t.title, "length": t.length} for t in rel.tracks]}
+            "tracks": [{"title": t.title, "artist": t.artist or rel.artist, "length": t.length} for t in rel.tracks]}
+
+
+@route("GET", "/suggest")
+def get_suggest(app: App, body: dict) -> dict:
+    """?q=partial text → grouped artist / release / track suggestions; ?q=<link> → what the link is;
+    ?artist=<id> → that artist's releases (the `open →` action)."""
+    if artist := body.get("artist"):
+        return suggest.artist_releases(artist)
+    q = (body.get("q") or "").strip()
+    if links.recognize(q):
+        return {"artists": [], "releases": [], "tracks": [], "link": links.describe(q)}
+    return suggest.suggest(q, lambda key: app.state.track(key) is not None)
 
 
 @route("GET", "/jobs")
@@ -360,6 +387,63 @@ def delete_wishlist(app: App, body: dict) -> dict:
     return get_wishlist(app, {})
 
 
+# ---------------------------------------------------------------- playlists (folders on disk)
+
+def _playlist_call(app: App, fn, *args) -> dict:
+    try:
+        out = fn(*args)
+    except FileNotFoundError as e:
+        raise HTTPError(404, str(e))
+    except FileExistsError as e:
+        raise HTTPError(409, str(e))
+    except ValueError as e:
+        raise HTTPError(400, str(e))
+    app.hub.publish("playlists", {"playlists": app.playlists.list()})
+    return out
+
+
+@route("GET", "/playlists")
+def get_playlists(app: App, body: dict) -> dict:
+    return {"playlists": app.playlists.list(), "usb": app.settings.usb_dir,
+            "usb_present": bool(app.settings.usb and app.settings.usb.exists())}
+
+
+@route("POST", "/playlists")
+def post_playlists(app: App, body: dict) -> dict:
+    return _playlist_call(app, app.playlists.create, body.get("name") or "")
+
+
+@route("POST", "/playlists/rename")
+def post_playlists_rename(app: App, body: dict) -> dict:
+    return _playlist_call(app, app.playlists.rename, body.get("name") or "", body.get("new_name") or "")
+
+
+@route("POST", "/playlists/add")
+def post_playlists_add(app: App, body: dict) -> dict:
+    """{"name": playlist, "keys": [track keys]}: copies those library files into the playlist folder."""
+    rows = app.state.tracks_by_keys(list(body.get("keys") or []))
+    return _playlist_call(app, app.playlists.add, body.get("name") or "", [Path(r["path"]) for r in rows])
+
+
+@route("POST", "/playlists/remove")
+def post_playlists_remove(app: App, body: dict) -> dict:
+    """{"name": playlist, "files": [filenames]}: removes copies from the playlist, never library files."""
+    return _playlist_call(app, app.playlists.remove, body.get("name") or "", list(body.get("files") or []))
+
+
+@route("POST", "/playlists/sync")
+def post_playlists_sync(app: App, body: dict) -> dict:
+    return _playlist_call(app, app.playlists.sync, body.get("name") or "")
+
+
+@route("GET", "/playlists/tracks")
+def get_playlist_tracks(app: App, body: dict) -> dict:
+    """?name= → the files in that playlist, matched back to library tracks where possible."""
+    names = app.playlists.tracks(body.get("name") or "")
+    by_file = {Path(r["path"]).name: dict(r) for r in app.state.tracks()}
+    return {"tracks": [by_file.get(n) or {"path": n, "title": Path(n).stem, "artist": ""} for n in names]}
+
+
 def make_handler(app: App):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -407,6 +491,8 @@ def make_handler(app: App):
             length = int(self.headers.get("Content-Length") or 0)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+                if method == "GET":   # ?q=... for lookups
+                    body.update({k: v[-1] for k, v in parse_qs(urlparse(self.path).query).items()})
                 self._send(200, fn(app, body))
             except HTTPError as e:
                 self._send(e.status, {"error": str(e)})

@@ -34,6 +34,9 @@ class Settings:
     # 320k MP3 copies for players without FLAC/AIFF support (old CDJs)
     lq_dir: str = str(Path.home() / "Music" / "tarab" / "LQ")
     make_lq: bool = False
+    # Playlists are folders of copies, one per playlist; a USB stick holds the same folders when synced
+    playlists_dir: str = str(Path.home() / "Music" / "tarab" / "playlists")
+    usb_dir: str = ""                 # e.g. /Volumes/USB/tarab; empty: no sync status
     # Soulseek, via slskd (password lives in the macOS Keychain, not here)
     soulseek_username: str = ""
     slskd_url: str = "http://127.0.0.1:5130"   # not slskd's default 5030, so a separate slskd can coexist
@@ -61,6 +64,14 @@ class Settings:
     @property
     def lq(self) -> Path:
         return Path(self.lq_dir).expanduser()
+
+    @property
+    def playlists(self) -> Path:
+        return Path(self.playlists_dir).expanduser()
+
+    @property
+    def usb(self) -> Path | None:
+        return Path(self.usb_dir).expanduser() if self.usb_dir else None
 
     @property
     def downloads(self) -> Path:

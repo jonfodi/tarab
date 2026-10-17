@@ -28,6 +28,7 @@ class AlbumTrack:
     title: str
     length: int
     audio_url: str | None = None   # full stream (Bandcamp) or 30s preview (Deezer)
+    artist: str | None = None      # playlists mix artists; None means the release's artist
 
 
 @dataclass
@@ -43,7 +44,7 @@ class Release:
         """One query per track, each pinned to its official length and checked against official audio."""
         out = []
         for t in self.tracks:
-            q = Query(self.artist, t.title, t.length or None, self.catalog)
+            q = Query(t.artist or self.artist, t.title, t.length or None, self.catalog)
             clip = None
             if with_audio and t.audio_url:
                 clip = clip_from_stream(t.audio_url, t.length) if self.source == "Bandcamp" \
@@ -194,6 +195,19 @@ def find_release(artist: str, title: str, catalog: str | None = None) -> Release
     except (requests.RequestException, ValueError):
         pass
     return None
+
+
+def deezer_album(album_id: str | int) -> Release | None:
+    """A Deezer album id → its release and tracklist (lengths + 30s previews)."""
+    try:
+        a = _http.get(f"https://api.deezer.com/album/{album_id}", timeout=10).json()
+        if "error" in a or not a.get("tracks"):
+            return None
+        tracks = [AlbumTrack(t["title"], t["duration"], t.get("preview"),
+                             (t.get("artist") or {}).get("name") or None) for t in a["tracks"]["data"]]
+        return Release(a["artist"]["name"], a["title"], "Deezer", a["link"], tracks)
+    except (requests.RequestException, ValueError, KeyError):
+        return None
 
 
 # ---------------------------------------------------------------- single tracks

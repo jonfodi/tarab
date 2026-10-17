@@ -110,5 +110,6 @@ def import_folder(folder: Path, state, verify: bool = False):
             continue
         q = Query.parse(p.stem)
         tier = audio.check_quality(p)[1] if verify else audio.claimed_tier(p)
-        state.put_track(q.key, q.artist, q.title, p, tier, Verdict.UNKNOWN.value, "imported", audio.duration(p), "")
+        state.put_track(q.key, q.artist, q.title, p, tier, Verdict.UNKNOWN.value, "imported", audio.duration(p), "",
+                        meta=audio.meta(p))
         yield p, tier

@@ -1,0 +1,56 @@
+/* tarab design tokens. Source of truth: docs/design/DESIGN.md. Use these; never hard-code colors in components. */
+:root {
+  color-scheme: dark;
+
+  /* color: lamplight, not club light */
+  --bg: #140b08;
+  --surface: #1d130f;
+  --surface-2: #2e1f16;
+  --text: #f3ebe0;
+  --text-dim: rgba(243, 235, 224, 0.62);
+  --text-faint: rgba(243, 235, 224, 0.38); /* decoration and empty values only */
+  --line: rgba(243, 235, 224, 0.05);
+  --line-strong: rgba(243, 235, 224, 0.10);
+  --border: rgba(243, 235, 224, 0.20);
+  --ember: #ffb37a;
+  --ember-light: #ffd2a0;
+  --ember-soft: rgba(255, 179, 122, 0.08);
+  --ember-glow: 0 0 10px #ffb37a;
+  --synced: #a9cf8f;
+  --failed: #e86e8c; /* only on the failed word, never a whole row */
+
+  /* warm palette for avatars and placeholder covers */
+  --rose: #e86e8c;
+  --coral: #ff8460;
+  --gold: #ffd2a0;
+  --sky: #8cbedc;
+
+  /* type: DM Mono everywhere, bundled with the app */
+  --font: "DM Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --fs-meta: 11px;
+  --fs-small: 12px;
+  --fs-base: 13px;
+  --fs-md: 15px;
+  --fs-mark: 18px;
+  --fs-search: 20px;
+  --lh: 1.5;
+
+  /* space: 4px grid */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-6: 24px; --sp-8: 32px; --sp-12: 48px;
+
+  /* shape */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-full: 999px;
+
+  /* motion */
+  --t-fast: 120ms;
+  --t-base: 240ms;
+  --t-slow: 600ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-fast: 0ms; --t-base: 0ms; --t-slow: 0ms; }
+}
