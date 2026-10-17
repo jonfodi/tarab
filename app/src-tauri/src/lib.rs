@@ -46,6 +46,11 @@ fn engine_command(resources: Option<PathBuf>) -> Command {
     let mut c = Command::new("/bin/sh");
     // GUI apps don't inherit the shell PATH: look for uv where Homebrew/installers put it.
     c.args(["-lc", "PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\" exec uv run --directory \"$0\" tarab serve --watch-stdin", core]);
+    // The vendored slskd + ffmpeg (what the bundle ships) serve development too, when they've been fetched.
+    let vendor = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../build/vendor"));
+    if std::env::var_os("TARAB_BIN_DIR").is_none() && vendor.is_dir() {
+        c.env("TARAB_BIN_DIR", vendor);
+    }
     c
 }
 
