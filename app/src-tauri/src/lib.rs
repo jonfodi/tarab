@@ -24,8 +24,11 @@ struct Engine {
 
 /// How to launch the engine:
 /// - packaged app: Resources/engine/tarab-engine, with bundled slskd + ffmpeg in Resources/bin
-/// - development: `uv run tarab serve` in ../core (override with TARAB_ENGINE_CMD)
+/// - development: `uv run tarab serve` in ../core (override with TARAB_ENGINE_CMD). A debug build never uses
+///   a frozen engine: `tauri dev` copies the bundle resources into target/debug, and a stale tarab-engine
+///   there would silently replace the source tree.
 fn engine_command(resources: Option<PathBuf>) -> Command {
+    let resources = if cfg!(debug_assertions) { None } else { resources };
     if let Some(res) = resources {
         let bundled = res.join("engine").join("tarab-engine");
         if bundled.exists() {

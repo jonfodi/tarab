@@ -12,6 +12,14 @@ class HttpEngine implements Engine {
   private es: EventSource | null = null;
 
   async connect(): Promise<void> {
+    // Development: `pnpm dev` in a browser can talk to a running `tarab serve` via #/?engine=PORT:TOKEN
+    const dev = /engine=(\d+):([\w-]+)/.exec(location.hash);
+    if (dev) {
+      this.base = `http://127.0.0.1:${dev[1]}`;
+      this.token = dev[2];
+      this.listen();
+      return;
+    }
     const { invoke } = await import("@tauri-apps/api/core");
     for (;;) {
       try {
@@ -81,5 +89,6 @@ class HttpEngine implements Engine {
 
 const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const forceMock = typeof location !== "undefined" && location.hash.includes("mock");
+const devEngine = typeof location !== "undefined" && location.hash.includes("engine=");
 
-export const engine: Engine = inTauri && !forceMock ? new HttpEngine() : new MockEngine();
+export const engine: Engine = (inTauri || devEngine) && !forceMock ? new HttpEngine() : new MockEngine();

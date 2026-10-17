@@ -13,6 +13,7 @@ export const router = $state({ route: parse() as Route });
 window.addEventListener("hashchange", () => { router.route = parse(); });
 
 export function go(route: Route): void {
-  const keep = location.hash.includes("mock") ? "?mock" : "";
+  const q = location.hash.split("?")[1];
+  const keep = q ? `?${q}` : "";
   location.hash = route === "home" ? `/${keep}` : route === "dev" ? `/dev/components${keep}` : `/${route}${keep}`;
 }
