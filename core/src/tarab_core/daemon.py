@@ -10,6 +10,7 @@ import platform
 import secrets
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import time
@@ -166,6 +167,42 @@ def log_path() -> Path:
     return slskd_dir() / "slskd.log"
 
 
+def _port_free(port: int, host: str = "0.0.0.0") -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _free_port(preferred: int, host: str = "0.0.0.0", span: int = 100) -> int:
+    """`preferred` if nothing listens there, else the next free port after it."""
+    for port in range(preferred, preferred + span):
+        if _port_free(port, host):
+            return port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind((host, 0))
+        return sock.getsockname()[1]
+
+
+def pick_ports(s: Settings) -> bool:
+    """Move slskd's ports when something else holds them (another Soulseek client, a leftover slskd), so a
+    start never dies on "port in use". Returns True when settings changed."""
+    changed = False
+    web = int(s.slskd_url.rsplit(":", 1)[1].split("/")[0])
+    if not _port_free(web, "127.0.0.1"):
+        s.slskd_url = f"http://127.0.0.1:{_free_port(web + 1, '127.0.0.1')}"
+        changed = True
+    if not _port_free(s.listen_port):
+        s.listen_port = _free_port(s.listen_port + 1)
+        changed = True
+    if changed:
+        s.save()
+    return changed
+
+
 def start(s: Settings, username: str | None = None, password: str | None = None) -> int:
     """Start slskd (if not running) logged in as `username` (password from the Keychain if not given)."""
     if pid := _pid():
@@ -179,9 +216,10 @@ def start(s: Settings, username: str | None = None, password: str | None = None)
     exe = binary()
     if not exe:
         raise RuntimeError("slskd isn't installed: run `tarab daemon install`")
+    pick_ports(s)
     write_config(s)
     env = {**os.environ, "SLSKD_SLSK_USERNAME": username, "SLSKD_SLSK_PASSWORD": password, "SLSKD_NO_LOGO": "true"}
-    log = open(log_path(), "ab")
+    log = open(log_path(), "wb")   # one run per log, so errors read from it are this run's
     proc = subprocess.Popen([str(exe), "--app-dir", str(slskd_dir())], env=env, stdout=log, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, start_new_session=True, cwd=exe.parent)
     _pidfile().write_text(str(proc.pid))
@@ -202,26 +240,41 @@ def stop(timeout: float = 15) -> bool:
     return True
 
 
-def _login_error() -> str:
-    """The last Soulseek login failure in slskd's log, in plain words."""
-    try:
-        tail = log_path().read_text(errors="ignore")[-20000:]
-    except FileNotFoundError:
-        return ""
-    for needle, msg in (("INVALIDPASS", "wrong Soulseek password for that username"),
-                        ("INVALIDUSERNAME", "that Soulseek username isn't allowed"),
-                        ("Kicked from server", "logged in somewhere else with the same account (close SoulseekQt/"
-                                               "Nicotine+ or use another account)"),
-                        ("address already in use", "a port slskd needs is in use (is another slskd running?)")):
-        if needle.lower() in tail.lower().rsplit("Logged in", 1)[-1].lower():
+ERRORS = (
+    # (needle in slskd's log, what to tell the user: what happened · what happens next)
+    ("INVALIDPASS", "username taken or wrong password · try another"),      # a new name creates the account
+    ("INVALIDUSERNAME", "that username isn't allowed · try another"),
+    ("Kicked from server", "logged in elsewhere with this account · close the other client"),
+    ("Failed to start listening", "a port is in use · try again"),
+    ("address already in use", "a port is in use · try again"),
+    ("Hosting failed to start", "soulseek didn't start · try again"),
+)
+
+
+def last_error(text: str | None = None) -> str:
+    """What went wrong in slskd's current run (since its last start), in plain words. "" if nothing did."""
+    if text is None:
+        try:
+            text = log_path().read_text(errors="ignore")[-40000:]
+        except FileNotFoundError:
+            return ""
+    run = text.rsplit("Configuring application", 1)[-1]     # only this start
+    after_login = run.rsplit("Logged in", 1)[-1]                # a failure before a later successful login is old news
+    for needle, msg in ERRORS:
+        if needle.lower() in after_login.lower():
             return msg
     return ""
+
+
+def _login_error() -> str:
+    return last_error()
 
 
 def status(s: Settings) -> Status:
     pid = _pid()
     st = Status(running=bool(pid), pid=pid)
     if not pid:
+        st.error = last_error()   # it may have died on start (port in use, bad config)
         return st
     try:
         srv = Slskd(s.slskd_url, s.slskd_api_key).server()
@@ -234,6 +287,7 @@ def status(s: Settings) -> Status:
 
 
 def wait_ready(s: Settings, timeout: float = 90) -> Status:
+    """Until slskd is logged in, or failed (login rejected, crashed, never answered)."""
     deadline = time.time() + timeout
     st = status(s)
     while time.time() < deadline:
@@ -241,4 +295,6 @@ def wait_ready(s: Settings, timeout: float = 90) -> Status:
         if st.logged_in or st.error or not st.running:
             return st
         time.sleep(1.5)
+    if not st.logged_in and not st.error:
+        st.error = "soulseek didn't answer · try again" if st.state == "starting" else "couldn't log in · try again"
     return st
