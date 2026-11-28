@@ -32,6 +32,8 @@ def test_parse_rejects_garbage():
     # "presents" isn't part of the artist; "(Original Mix)" is noise
     ("Deepchord presents Echospace - BCN Dub (Original Mix)", "deepchord echospace bcn dub"),
     ("Mihai Popoviciu - Waitin'", "mihai popoviciu waitin"),
+    # files spell it "its_naughty": searching for "it" + "s" found nothing among 26 peers
+    ("Platonik - It's Naughty (Dub Mix)", "platonik naughty dub"),
 ])
 def test_search_text(line, expected):
     assert Query.parse(line).search_text == expected

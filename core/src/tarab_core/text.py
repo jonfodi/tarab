@@ -34,6 +34,13 @@ def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
+def _split_apostrophes(s: str) -> str:
+    """"D'Arcangelo" -> "Arcangelo", "Waitin'" -> "Waitin", "It's"/"Don't" -> "": what's left is a word in every
+    spelling, apostrophe or not."""
+    return " ".join(" ".join(p for p in w.split("'") if len(p) > 3) if "'" in w else w
+                    for w in s.replace("’", "'").split())
+
+
 def tokens(s: str) -> set[str]:
     """Normalised words, with roman numerals as digits ("Part II" == "Part 2")."""
     return {ROMAN.get(w, w) for w in norm(s).split()}
@@ -116,11 +123,13 @@ class Query:
 
         - generic "(Original Mix)" noise is dropped (files often omit it)
         - stopwords are dropped from the artist only; in titles they matter ("On & On" -> "on and on")
-        - apostrophes split words: Soulseek indexes "D'Arcangelo" as "d" + "arcangelo"
+        - apostrophes split words: Soulseek indexes "D'Arcangelo" as "d" + "arcangelo"; the one-letter half is
+          dropped and so are short contractions, since files may spell them without it ("It's Naughty" is
+          "its_naughty": neither "it" nor "s" is a word there)
         """
         t = _GENERIC_VERSION.sub("", self.title)
-        words = [w for w in norm(self.artist.replace("'", " ")).split() if len(w) > 1 and w not in STOP] + \
-                [w for w in norm(t.replace("'", " ")).split() if w not in {"original", "extended", "mix", "feat", "ft", "featuring"}]
+        words = [w for w in norm(_split_apostrophes(self.artist)).split() if len(w) > 1 and w not in STOP] + \
+                [w for w in norm(_split_apostrophes(t)).split() if w not in {"original", "extended", "mix", "feat", "ft", "featuring"}]
         return " ".join(dict.fromkeys(words))
 
     @property
